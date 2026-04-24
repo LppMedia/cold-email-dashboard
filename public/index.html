@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cold Email Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+<nav class="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
+  <span class="font-bold text-gray-800 cursor-pointer" onclick="showCampaigns()">📧 Cold Email Dashboard</span>
+  <span id="nav-breadcrumb" class="text-sm text-gray-500"></span>
+</nav>
+
+<div class="max-w-6xl mx-auto px-6 py-8" id="app"></div>
+
+<!-- MODAL: New Campaign -->
+<div id="modal-campaign" class="hidden fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
+  <div class="bg-white rounded-xl shadow-xl w-full max-w-lg p-6">
+    <h2 class="text-lg font-semibold mb-4">Nueva Campaña</h2>
+    <div class="space-y-3">
+      <input id="c-name" placeholder="Nombre de la campaña" class="w-full border rounded-lg px-3 py-2 text-sm">
+      <input id="c-sender-name" placeholder="Tu nombre (ej: Carlos)" class="w-full border rounded-lg px-3 py-2 text-sm">
+      <input id="c-sender-email" placeholder="Tu Gmail (ej: tu@gmail.com)" class="w-full border rounded-lg px-3 py-2 text-sm">
+      <input id="c-gmail-pass" type="password" placeholder="Gmail App Password" class="w-full border rounded-lg px-3 py-2 text-sm">
+      <input id="c-daily-limit" type="number" placeholder="Límite diario (default: 100)" class="w-full border rounded-lg px-3 py-2 text-sm">
+      <p class="text-xs text-gray-500">App Password: myaccount.google.com/apppasswords (requiere 2FA)</p>
+    </div>
+    <div class="flex gap-3 mt-5">
+      <button onclick="saveCampaign()" class="flex-1 bg-blue-600 text-white rounded-lg py-2 text-sm font-medium hover:bg-blue-700">Crear</button>
+      <button onclick="closeModal()" class="flex-1 border rounded-lg py-2 text-sm">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- SLIDE-OVER: Lead Preview -->
+<div id="preview-panel" class="hidden fixed inset-y-0 right-0 w-full max-w-2xl bg-white shadow-2xl z-50 overflow-y-auto">
+  <div class="p-6">
+    <div class="flex items-center justify-between mb-6">
+      <h2 class="font-semibold text-gray-800" id="preview-title">Preview de Lead</h2>
+      <button onclick="closePreview()" class="text-gray-400 hover:text-gray-600 text-2xl">&times;</button>
+    </div>
+    <div id="preview-content"></div>
+  </div>
+</div>
+
+<script>
+const API = '/api';
+let state = { campaigns: [], leads: [], currentCampaign: null };
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body && typeof body === 'string') {
+    opts.headers['Content-Type'] = 'text/plain';
+    opts.body = body;
+  } else if (body) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(API + path, opts);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || res.statusText);
+  }
+  return res.json();
+}
+
+async function showCampaigns() {
+  document.getElementById('nav-breadcrumb').textContent = '';
+  state.currentCampaign = null;
+  const app = document.getElementById('app');
+  app.innerHTML = '<p class="text-gray-400 text-sm">Cargando...</p>';
+  state.campaigns = await api('GET', '/campaigns');
+  app.innerHTML = `
+    <div class="flex items-center justify-between mb-6">
+      <h1 class="text-xl font-bold text-gray-900">Campañas</h1>
+      <button onclick="openModal()" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700">+ Nueva Campaña</button>
+    </div>
+    ${state.campaigns.length === 0
+      ? '<p class="text-gray-400 text-sm">No hay campañas. Crea una para empezar.</p>'
+      : `<div class="grid gap-4">${state.campaigns.map(c => `
+          <div class="bg-white rounded-xl border border-gray-200 p-5 hover:shadow-md transition cursor-pointer" onclick="showLeads(${c.id})">
+            <div class="flex items-start justify-between">
+              <div>
+                <h2 class="font-semibold text-gray-900">${esc(c.name)}</h2>
+                <p class="text-xs text-gray-400 mt-0.5">${esc(c.sender_email)} · Límite: ${c.daily_limit}/día</p>
+              </div>
+              <span class="text-xs px-2 py-1 rounded-full font-medium ${c.status==='active'?'bg-green-100 text-green-700':c.status==='paused'?'bg-yellow-100 text-yellow-700':'bg-gray-100 text-gray-600'}">${esc(c.status)}</span>
+            </div>
+            <div class="flex gap-6 mt-4 text-sm text-gray-600">
+              <div><span class="font-medium">${c.stats.total}</span> leads</div>
+              <div><span class="font-medium">${c.stats.sent}</span> enviados</div>
+              <div><span class="font-medium">${c.stats.opened}</span> aperturas</div>
+              ${c.stats.sent>0?`<div><span class="font-medium">${Math.round(c.stats.opened/c.stats.sent*100)}%</span> open rate</div>`:''}
+            </div>
+          </div>`).join('')}</div>`
+    }`;
+}
+
+async function showLeads(campaignId) {
+  const campaign = await api('GET', `/campaigns/${campaignId}`);
+  state.currentCampaign = campaign;
+  state.leads = await api('GET', `/campaigns/${campaignId}/leads`);
+  document.getElementById('nav-breadcrumb').textContent = `Campañas / ${campaign.name}`;
+  const statusLabel = {pending:'Pendiente',email1_sent:'Email 1 ✓',email2_sent:'Email 2 ✓',email3_sent:'Email 3 ✓',failed:'Fallido',unsubscribed:'Baja'};
+  const statusColor = {pending:'bg-gray-100 text-gray-600',email1_sent:'bg-blue-100 text-blue-700',email2_sent:'bg-indigo-100 text-indigo-700',email3_sent:'bg-green-100 text-green-700',failed:'bg-red-100 text-red-700'};
+  const pending = state.leads.filter(l=>l.status==='pending').length;
+  document.getElementById('app').innerHTML = `
+    <div class="mb-6">
+      <button onclick="showCampaigns()" class="text-sm text-gray-400 hover:text-gray-600 mb-3">← Volver</button>
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="text-xl font-bold text-gray-900">${esc(campaign.name)}</h1>
+          <p class="text-sm text-gray-500">${esc(campaign.sender_email)} · ${campaign.daily_limit} emails/día</p>
+        </div>
+        <div class="flex gap-3">
+          <label class="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-50 cursor-pointer">
+            📥 Importar CSV
+            <input type="file" accept=".csv" class="hidden" onchange="importCSV(this,${campaignId})">
+          </label>
+          ${campaign.status!=='active'
+            ?`<button onclick="activateCampaign(${campaignId})" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-green-700">Activar</button>`
+            :`<button onclick="pauseCampaign(${campaignId})" class="bg-yellow-500 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-yellow-600">Pausar</button>`}
+          ${pending>0?`<button onclick="sendAll(${campaignId})" class="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700">📤 Enviar Email 1 (${pending})</button>`:''}
+        </div>
+      </div>
+      <div class="flex gap-6 mt-4 text-sm text-gray-600">
+        <div><span class="font-medium">${state.leads.length}</span> leads totales</div>
+        <div><span class="font-medium">${state.leads.filter(l=>l.status!=='pending'&&l.status!=='failed').length}</span> enviados</div>
+        <div><span class="font-medium">${state.leads.filter(l=>l.open_count>0).length}</span> aperturas</div>
+        <div><span class="font-medium">${pending}</span> pendientes</div>
+      </div>
+    </div>
+    ${state.leads.length===0
+      ?'<p class="text-gray-400 text-sm bg-white rounded-xl border p-8 text-center">No hay leads. Importa un CSV para comenzar.</p>'
+      :`<div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <table class="w-full text-sm">
+          <thead><tr class="border-b border-gray-100 bg-gray-50 text-xs text-gray-500 uppercase">
+            <th class="px-4 py-3 text-left">Empresa</th>
+            <th class="px-4 py-3 text-left">Email</th>
+            <th class="px-4 py-3 text-left">Vertical</th>
+            <th class="px-4 py-3 text-left">Estado</th>
+            <th class="px-4 py-3 text-left">A/B</th>
+            <th class="px-4 py-3 text-left">Abrió</th>
+            <th class="px-4 py-3 text-left"></th>
+          </tr></thead>
+          <tbody>${state.leads.map(l=>`
+            <tr class="border-b border-gray-50 hover:bg-gray-50">
+              <td class="px-4 py-3 font-medium text-gray-900">${esc(l.company_name)||'—'}</td>
+              <td class="px-4 py-3 text-gray-500">${esc(l.email)}</td>
+              <td class="px-4 py-3 text-gray-500 text-xs">${esc(l.vertical)||'—'}</td>
+              <td class="px-4 py-3"><span class="text-xs px-2 py-1 rounded-full font-medium ${statusColor[l.status]||'bg-gray-100 text-gray-600'}">${esc(statusLabel[l.status]||l.status)}</span></td>
+              <td class="px-4 py-3 text-xs text-gray-400">${esc(l.variant_ab)}</td>
+              <td class="px-4 py-3 text-sm">${l.open_count>0?`👁️ ${l.open_count}x`:'—'}</td>
+              <td class="px-4 py-3"><button onclick="previewLead(${l.id})" class="text-blue-500 hover:text-blue-700 text-xs font-medium">Ver preview</button></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`}`;
+}
+
+async function previewLead(leadId) {
+  const lead = state.leads.find(l=>l.id===leadId);
+  const campaign = state.currentCampaign;
+  if (!lead||!campaign) return;
+  document.getElementById('preview-title').textContent = lead.company_name||lead.email;
+  function resolveVars(t) {
+    return (t||'')
+      .replace(/\{\{CompanyName\}\}/g,lead.company_name||'')
+      .replace(/\{\{FirstName\}\}/g,lead.first_name||'there')
+      .replace(/\{\{Personalization\}\}/g,lead.personalization||'')
+      .replace(/\{\{FollowUp1\}\}/g,lead.follow_up1||'')
+      .replace(/\{\{FollowUp2\}\}/g,lead.follow_up2||'')
+      .replace(/\{\{SenderName\}\}/g,campaign.sender_name||'')
+      .replace(/\{\{Vertical\}\}/g,lead.vertical||'')
+      .replace(/\{\{PainPoint\}\}/g,lead.pain_point||'');
+  }
+  const variant=(lead.variant_ab||'A').toLowerCase();
+  const emails=[1,2,3].map(n=>({
+    num:n, day:n===1?0:n===2?3:7,
+    subject:resolveVars(campaign[`email${n}_subject_${variant}`]||campaign[`email${n}_subject_a`]||''),
+    body:resolveVars(campaign[`email${n}_body`]||''),
+    sentAt:lead[`email${n}_sent_at`],
+  }));
+  document.getElementById('preview-content').innerHTML=`
+    <div class="space-y-2 mb-6 text-sm">
+      <div><span class="text-gray-500">Email:</span> <span class="font-medium">${esc(lead.email)}</span></div>
+      <div><span class="text-gray-500">Vertical:</span> ${esc(lead.vertical)||'—'}</div>
+      <div><span class="text-gray-500">Pain Point:</span> ${esc(lead.pain_point)||'—'}</div>
+      <div><span class="text-gray-500">Variante:</span> ${esc(variant.toUpperCase())}</div>
+      <div><span class="text-gray-500">Estado:</span> ${esc(lead.status)}</div>
+    </div>
+    ${emails.map((e,i)=>`
+      <div class="mb-5 border border-gray-200 rounded-xl overflow-hidden">
+        <div class="bg-gray-50 px-4 py-3 flex items-center justify-between">
+          <div>
+            <span class="font-medium text-sm text-gray-800">📧 Email ${e.num} — Day ${e.day}</span>
+            ${e.sentAt?`<span class="ml-2 text-xs text-green-600">✓ Enviado ${e.sentAt.slice(0,10)}</span>`:''}
+          </div>
+          ${!e.sentAt&&lead.status===(e.num===1?'pending':e.num===2?'email1_sent':'email2_sent')
+            ?`<button onclick="sendNow(${lead.id},${e.num})" class="text-xs bg-blue-600 text-white px-3 py-1 rounded-lg hover:bg-blue-700">Enviar ahora</button>`:''}
+        </div>
+        <div class="px-4 py-3">
+          <p class="text-xs text-gray-500 mb-1">Asunto:</p>
+          <p class="text-sm font-medium text-gray-800 mb-3">${esc(e.subject)}</p>
+          <p class="text-xs text-gray-500 mb-1">Cuerpo:</p>
+          <iframe class="email-body-frame" data-idx="${i}" sandbox="allow-same-origin" style="width:100%;border:none;min-height:160px;background:#f9fafb;border-radius:8px;" frameborder="0"></iframe>
+        </div>
+      </div>`).join('')}`;
+  document.querySelectorAll('.email-body-frame').forEach(frame => {
+    const idx = parseInt(frame.dataset.idx);
+    const doc = frame.contentDocument || frame.contentWindow.document;
+    doc.open(); doc.write(emails[idx].body); doc.close();
+  });
+  document.getElementById('preview-panel').classList.remove('hidden');
+}
+
+function closePreview() { document.getElementById('preview-panel').classList.add('hidden'); }
+function openModal() { document.getElementById('modal-campaign').classList.remove('hidden'); }
+function closeModal() { document.getElementById('modal-campaign').classList.add('hidden'); }
+
+async function saveCampaign() {
+  const name=document.getElementById('c-name').value.trim();
+  const sender_name=document.getElementById('c-sender-name').value.trim();
+  const sender_email=document.getElementById('c-sender-email').value.trim();
+  const gmail_app_password=document.getElementById('c-gmail-pass').value.trim();
+  const daily_limit=parseInt(document.getElementById('c-daily-limit').value)||100;
+  if(!name||!sender_name||!sender_email||!gmail_app_password){alert('Completa todos los campos.');return;}
+  try{await api('POST','/campaigns',{name,sender_name,sender_email,gmail_app_password,daily_limit});closeModal();showCampaigns();}
+  catch(e){alert('Error: '+e.message);}
+}
+
+async function activateCampaign(id){await api('PUT',`/campaigns/${id}`,{status:'active'});showLeads(id);}
+async function pauseCampaign(id){await api('PUT',`/campaigns/${id}`,{status:'paused'});showLeads(id);}
+
+async function importCSV(input,campaignId){
+  const file=input.files[0];if(!file)return;
+  const text=await file.text();
+  try{const r=await api('POST',`/campaigns/${campaignId}/leads/import`,text);alert(`✅ Importados: ${r.imported}\nOmitidos: ${r.skipped}`);showLeads(campaignId);}
+  catch(e){alert('Error al importar: '+e.message);}
+}
+
+async function sendAll(campaignId){
+  if(!confirm('¿Enviar Email 1 a todos los leads pendientes?'))return;
+  try{const r=await api('POST',`/campaigns/${campaignId}/send-all`,{});alert(`📤 Enviados: ${r.sent}\nFallidos: ${r.failed}${r.errors?.length?'\nErrores: '+r.errors.join(', '):''}`);;showLeads(campaignId);}
+  catch(e){alert('Error al enviar: '+e.message);}
+}
+
+async function sendNow(leadId,emailNum){
+  if(!confirm(`¿Enviar Email ${emailNum} ahora?`))return;
+  try{await api('POST',`/send/${leadId}/${emailNum}`,{});alert('✅ Enviado');closePreview();showLeads(state.currentCampaign.id);}
+  catch(e){alert('Error: '+e.message);}
+}
+
+showCampaigns();
+</script>
+</body>
+</html>
